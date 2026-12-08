@@ -1,0 +1,65 @@
+# Ackana agent with Codex: a task handed over in Ackana (Předat agentovi)
+# starts Codex in the repository that calls this workflow. See README.md for
+# the few lines that call it.
+#
+# Written after the Codex CLI (codex exec). Not openai/codex-action: it
+# documents no MCP server, and without one the agent cannot report back to
+# the task. Codex runs with --sandbox danger-full-access because the runner
+# is the sandbox, as OpenAI advises for CI; nobody is there to approve, so
+# approval_policy is "never".
+name: Ackana agent (Codex)
+
+on:
+  workflow_call:
+    inputs:
+      mcp_url:
+        description: The Ackana MCP endpoint the agent reports back to.
+        type: string
+        default: https://app.ackana.com/mcp
+    secrets:
+      CODEX_API_KEY:
+        description: An OpenAI API key.
+        required: false
+      ACKANA_MCP_TOKEN:
+        description: A token from Ackana, Settings › AI access, with read and write access.
+        required: false
+      ACKANA_GITHUB_TOKEN:
+        description: Optional. A GitHub App token or a fine-grained token (contents, pull requests). A pull request opened with github.token starts no workflow, so without it its checks do not run.
+        required: false
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check the secrets
+        env:
+          HAS_KEY: ${{ secrets.CODEX_API_KEY != '' }}
+          HAS_MCP: ${{ secrets.ACKANA_MCP_TOKEN != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then echo "::error::Set CODEX_API_KEY and pass it to this workflow."; exit 1; fi
+          if [ "$HAS_MCP" != "true" ]; then echo "::error::Set ACKANA_MCP_TOKEN and pass it to this workflow: without it the agent cannot report back to the task."; exit 1; fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.client_payload.ref }}
+          token: ${{ secrets.ACKANA_GITHUB_TOKEN || github.token }}
+      - name: Install Codex
+        run: |
+          curl -fsSL https://chatgpt.com/codex/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Codex
+        env:
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+          ACKANA_MCP_TOKEN: ${{ secrets.ACKANA_MCP_TOKEN }}
+          ACKANA_MCP_URL: ${{ inputs.mcp_url }}
+          GH_TOKEN: ${{ secrets.ACKANA_GITHUB_TOKEN || github.token }}
+          # The brief goes in through the environment, never into the script itself.
+          ACKANA_BRIEF: ${{ github.event.client_payload.brief }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p "$HOME/.codex"
+          printf '%s\n' 'approval_policy = "never"' '[mcp_servers.ackana]' "url = \"$ACKANA_MCP_URL\"" 'bearer_token_env_var = "ACKANA_MCP_TOKEN"' 'default_tools_approval_mode = "approve"' > "$HOME/.codex/config.toml"
+          codex exec --sandbox danger-full-access "$ACKANA_BRIEF"

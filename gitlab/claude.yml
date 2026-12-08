@@ -1,0 +1,38 @@
+# Ackana agent with Claude Code: a task handed over in Ackana (Předat agentovi)
+# starts Claude Code in this GitLab project. Include it from .gitlab-ci.yml,
+# see README.md.
+# CI/CD variables (masked): ANTHROPIC_API_KEY and ACKANA_MCP_TOKEN.
+# The agent pushes with the job token: allow it in Settings > CI/CD > Job token permissions
+# (Allow Git push requests to the repository). A push with the job token starts no pipeline;
+# for one, put a project access token with write_repository in ACKANA_GIT_TOKEN.
+spec:
+  inputs:
+    stage:
+      default: test
+      description: The stage the agent job runs in.
+    mcp_url:
+      default: https://app.ackana.com/mcp
+      description: The Ackana MCP endpoint the agent reports back to.
+---
+ackana-agent:
+  stage: $[[ inputs.stage ]]
+  image: node:24-alpine3.21
+  rules:
+    - if: '$ACKANA_TASK'
+  variables:
+    GIT_STRATEGY: fetch
+    ACKANA_MCP_URL: $[[ inputs.mcp_url ]]
+  before_script:
+    - apk update
+    - apk add --no-cache git curl bash
+    - curl -fsSL https://claude.ai/install.sh | bash
+    - export PATH="$HOME/.local/bin:$PATH"
+    - |
+      git config --global user.name "$GITLAB_USER_NAME"
+      git config --global user.email "$GITLAB_USER_EMAIL"
+      if [ -n "${ACKANA_GIT_TOKEN:-}" ]; then auth="ackana:$ACKANA_GIT_TOKEN"; else auth="gitlab-ci-token:$CI_JOB_TOKEN"; fi
+      git remote set-url origin "$CI_SERVER_PROTOCOL://$auth@$CI_SERVER_HOST:$CI_SERVER_PORT/$CI_PROJECT_PATH.git"
+  script:
+    - |
+      printf '{"mcpServers":{"ackana":{"type":"http","url":"%s","headers":{"Authorization":"Bearer %s"}}}}' "$ACKANA_MCP_URL" "$ACKANA_MCP_TOKEN" > /tmp/ackana-mcp.json
+      claude -p "$ACKANA_BRIEF" --permission-mode acceptEdits --mcp-config /tmp/ackana-mcp.json --allowedTools "Bash Read Edit Write mcp__ackana"

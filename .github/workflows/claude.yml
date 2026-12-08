@@ -1,0 +1,62 @@
+# Ackana agent with Claude Code: a task handed over in Ackana (Předat agentovi)
+# starts Claude Code in the repository that calls this workflow. See README.md
+# for the few lines that call it.
+#
+# Written after anthropics/claude-code-action@v1 (beta at Anthropic).
+#
+# An Anthropic API key only. Ackana starts this job by itself, and Anthropic
+# does not allow an application to route requests through a Claude
+# subscription (Free, Pro, Max, Ultra) on its users' behalf; a subscription
+# token is meant for a person's own use of Claude Code. A person works on
+# their subscription in their own Claude Code or claude.ai, connected to
+# Ackana through MCP.
+name: Ackana agent (Claude Code)
+
+on:
+  workflow_call:
+    inputs:
+      mcp_url:
+        description: The Ackana MCP endpoint the agent reports back to.
+        type: string
+        default: https://app.ackana.com/mcp
+      allowed_bots:
+        description: The GitHub app that hands tasks over, as `<slug>[bot]`. The action lets in no bot it is not told of.
+        type: string
+        default: ackana[bot]
+    secrets:
+      ANTHROPIC_API_KEY:
+        description: An Anthropic API key from the Claude Console; usage is billed to its owner.
+        required: false
+      ACKANA_MCP_TOKEN:
+        description: A token from Ackana, Settings › AI access, with read and write access.
+        required: false
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - name: Check the secrets
+        env:
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_MCP: ${{ secrets.ACKANA_MCP_TOKEN != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then echo "::error::Set ANTHROPIC_API_KEY (an API key from the Claude Console) and pass it to this workflow."; exit 1; fi
+          if [ "$HAS_MCP" != "true" ]; then echo "::error::Set ACKANA_MCP_TOKEN and pass it to this workflow: without it the agent cannot report back to the task."; exit 1; fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.client_payload.ref }}
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          # A handed task arrives as Ackana's GitHub app; the action lets in only the bots named.
+          allowed_bots: ${{ inputs.allowed_bots }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: ${{ github.event.client_payload.brief }}
+          claude_args: |
+            --mcp-config '{"mcpServers":{"ackana":{"type":"http","url":"${{ inputs.mcp_url }}","headers":{"Authorization":"Bearer ${{ secrets.ACKANA_MCP_TOKEN }}"}}}}'
+            --allowedTools "Bash(git:*),Bash(gh pr create:*),Read,Edit,Write,mcp__ackana"
